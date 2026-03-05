@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Diamond Cloud OTT 2026 - ULTIMATE PRO</title>
+<script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js"></script>
+<style>
+body{margin:0;background:#000;color:white;font-family:Arial, sans-serif;overflow:hidden;}
+.score{position:absolute;bottom:60px;left:50%;transform:translateX(-50%);font-size:70px;color:gold;transition:all 0.5s ease;}
+.popup{position:absolute;top:40%;left:50%;transform:translate(-50%,-50%);font-size:80px;display:none;animation:fadeIn 0.5s;}
+.watermark{position:absolute;top:20px;right:30px;opacity:0.2;font-size:30px;}
+.controls{position:absolute;top:80px;right:30px;width:240px;}
+.controls select,input,button{width:100%;margin:5px 0;padding:8px;font-size:16px;}
+.controls button{padding:10px;}
+@media(max-width:600px){
+  .controls{top:auto;bottom:20px;right:20px;width:160px;}
+  .controls select,input,button{font-size:14px;padding:6px;}
+}
+@keyframes fadeIn{from{opacity:0;transform:translate(-50%,-60%);}to{opacity:1;transform:translate(-50%,-50%);}}
+</style>
+</head>
+<body>
+
+<div class="watermark">DIAMOND CLOUD LIVE</div>
+<div class="score" id="score">0/0</div>
+<div class="popup" id="popup"></div>
+
+<div class="controls">
+  <select id="matchSelect" onchange="changeMatch()">
+    <option value="">Loading Matches...</option>
+  </select>
+  <input type="text" id="manualScore" placeholder="Set Score (e.g. 120/3)">
+  <button onclick="updateScore()">Update Score</button>
+  <button onclick="fireTrigger('SIX')">SIX</button>
+  <button onclick="fireTrigger('FOUR')">FOUR</button>
+  <button onclick="fireTrigger('WICKET')">WICKET</button>
+</div>
+
+<script>
+// ========== FIREBASE CONFIG ==========
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_AUTH_DOMAIN",
+  databaseURL: "YOUR_DATABASE_URL",
+  projectId: "YOUR_PROJECT_ID",
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+// ========== GLOBALS ==========
+let matchesList = [];
+let selectedMatch = null;
+
+// ========== MANUAL TRIGGER ==========
+function fireTrigger(type){
+  db.ref("broadcast/trigger").set(type);
+}
+
+// ========== MANUAL SCORE UPDATE ==========
+function updateScore(){
+  let score = document.getElementById("manualScore").value.trim();
+  if(score && selectedMatch){
+    db.ref("broadcast/score").set(score);
+    document.getElementById("score").innerText = score;
+    showCommentary(score); // AI commentary
+    speakText(score); // TTS optional
+    document.getElementById("manualScore").value = '';
+  }
+}
+
+// ========== DISPLAY REALTIME TRIGGERS & SCORE ==========
+db.ref("broadcast").on("value", snapshot=>{
+  const data = snapshot.val();
+  if(!data) return;
+
+  if(data.score) document.getElementById("score").innerText = data.score;
+  if(data.trigger){
+    showPopup(data.trigger);
+    showCommentary(data.trigger); // AI popup
+    speakText(data.trigger); // TTS
+    db.ref("broadcast/trigger").set(null);
+  }
+});
+
+// Show popup animation
+function showPopup(text){
+  let p=document.getElementById("popup");
+  p.innerText = text;
+  p.style.display="block";
+  setTimeout(()=>p.style.display="none",3000);
+}
+
+// ========== AI COMMENTARY ==========
+function showCommentary(event){
+  let commentary = "";
+  if(event.includes("SIX")) commentary="SIX! What a Shot! 🔥";
+  else if(event.includes("FOUR")) commentary="FOUR! Beautiful Stroke!";
+  else if(event.includes("WICKET")) commentary="WICKET! Out!";
+  else commentary="Update: "+event;
+  showPopup(commentary);
+}
+
+// ========== TTS VOICE ==========
+function speakText(text){
+  if('speechSynthesis' in window){
+    let msg = new SpeechSynthesisUtterance(text);
+    msg.rate = 1;
+    msg.pitch = 1;
+    window.speechSynthesis.speak(msg);
+  }
+}
+
+// ========== FETCH MATCHES (LIVE + UPCOMING) ==========
+async function fetchMatches(){
+  try{
+    let res = await fetch("https://www.thesportsdb.com/api/v1/json/3/livescore.php?s=Cricket");
+    let data = await res.json();
+    matchesList = data.events || [];
+
+    let select = document.getElementById("matchSelect");
+    select.innerHTML = '';
+    matchesList.forEach((m,i)=>{
+      let option = document.createElement("option");
+      option.value = i;
+      option.text = m.strEvent || `Match ${i+1}`;
+      select.appendChild(option);
+    });
+
+    if(matchesList.length>0){
+      selectedMatch = matchesList[0];
+      select.value = 0;
+      updateScoreFromAPI(selectedMatch);
+    }
+  } catch(e){
+    console.log("Error fetching matches:", e);
+  }
+}
+
+// Change selected match
+function changeMatch(){
+  let idx = document.getElementById("matchSelect").value;
+  selectedMatch = matchesList[idx];
+  if(selectedMatch) updateScoreFromAPI(selectedMatch);
+}
+
+// Update score from selected match
+function updateScoreFromAPI(match){
+  let home = match.intHomeScore || 0;
+  let away = match.intAwayScore || 0;
+  let scoreText = home + "/" + away;
+  document.getElementById("score").innerText = scoreText;
+  db.ref("broadcast/score").set(scoreText);
+  showCommentary(scoreText);
+  speakText(scoreText);
+}
+
+// Auto refresh selected match score
+async function autoRefreshScore(){
+  if(!selectedMatch) return;
+  try{
+    await fetchMatches(); // refresh match list
+    let idx = document.getElementById("matchSelect").value;
+    selectedMatch = matchesList[idx];
+    if(selectedMatch) updateScoreFromAPI(selectedMatch);
+  } catch(e){ console.log("Auto refresh error", e); }
+}
+
+setInterval(autoRefreshScore,15000);
+fetchMatches(); // initial load
+</script>
+
+</body>
+</html>
